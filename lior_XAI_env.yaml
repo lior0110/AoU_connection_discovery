@@ -5,19 +5,21 @@ channels:
 dependencies:
   - python=3.10
   - ipykernel
+  - ipywidgets
   - jupyterlab
   - numpy=1.26.4
   - pandas
+  - pyarrow
   - scipy
   - scikit-learn
   - matplotlib-base
   - seaborn
   - plotly
   - statsmodels
-  - xgboost
+  - xgboost<3.1.0
   - lightgbm
   - catboost
-  - shap
+  - shap>=0.44.0
   - numba
   - openpyxl
   - pyyaml

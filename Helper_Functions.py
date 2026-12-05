@@ -9,6 +9,11 @@ import seaborn as sns
 from scipy.spatial.distance import jensenshannon
 from scipy.stats import entropy, wasserstein_distance
 from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+
+
+import shap
+import shap.explainers._tree as shap_tree
 
 
 # =============================================================================
@@ -743,6 +748,7 @@ def plot_top_correlations(
     random_state: Optional[int] = None,
     save_dir: Optional[str] = None,
     experiment_name: str = "current_experiment",
+    sub_folder: Optional[str] = None,
     file_format: str = "png",
     dpi: int = 300,
 ) -> None:
@@ -770,6 +776,8 @@ def plot_top_correlations(
         Directory path where plot image files should be saved.
     experiment_name : str, default='current_experiment'
         Subdirectory name for experiment tracking.
+    sub_folder : Optional[str], default=None
+        Subdirectory path where plot image files should be saved.
     file_format : str, default='png'
         Image format for exported files ('png', 'pdf', 'svg').
     dpi : int, default=300
@@ -781,8 +789,12 @@ def plot_top_correlations(
     n_plots = min(top_n, len(stats_df))
 
     if save_dir:
-        output_dir = os.path.join(save_dir, target_col, experiment_name)
-        os.makedirs(output_dir, exist_ok=True)
+        if sub_folder:
+            output_dir = os.path.join(save_dir, target_col, experiment_name, sub_folder)
+            os.makedirs(output_dir, exist_ok=True)
+        else:
+            output_dir = os.path.join(save_dir, target_col, experiment_name)
+            os.makedirs(output_dir, exist_ok=True)
 
     for i in range(n_plots):
         other_col = stats_df.index[i]
@@ -809,16 +821,20 @@ def plot_top_correlations(
 
         row1_title = f"{target_col} vs. {other_col}"
         stats_series = stats_df.loc[other_col, :]
-        row2_title = ", ".join(
-            [
-                (
-                    f"{col}: {val:.3f}"
-                    if isinstance(val, (float, int))
-                    else f"{col}: {val}"
-                )
-                for col, val in stats_series.items()
-            ]
-        )
+        
+        items = [
+            (
+                f"{col}: {val:,.3f}"
+                if isinstance(val, (float, int))
+                else f"{col}: {val}"
+            )
+            for col, val in stats_series.items()
+        ]
+        
+        # Split into chunks of up to 5 elements per line
+        row2_lines = [", ".join(items[i : i + 5]) for i in range(0, len(items), 5)]
+        row2_title = "\n".join(row2_lines)
+        
         full_title = f"{row1_title}\n{row2_title}"
 
         try:
@@ -852,7 +868,10 @@ def plot_top_correlations(
                     .replace("\\", "_")
                     .replace(" ", "_")
                 )
-                filename = f"{clean_target}_vs_{clean_other}.{file_format}"
+                if len(clean_target) > 20 or len(clean_other) > 40:
+                    filename = f"{clean_target[:20]}_vs_{clean_other[:40]}.{file_format}"
+                else:
+                    filename = f"{clean_target}_vs_{clean_other}.{file_format}"
                 file_path = os.path.join(output_dir, filename)
 
                 g.savefig(file_path, bbox_inches="tight", dpi=dpi)
@@ -862,3 +881,92 @@ def plot_top_correlations(
         except Exception as e:
             plt.close()
             print(f"Could not plot '{other_col}': {e}")
+
+
+
+# =============================================================================
+# 6. ML-HELPERS
+# =============================================================================
+
+
+# --- Metric & Best Iteration Retrieval ---
+def get_best_iteration(model):
+    if hasattr(model, "best_iteration") and model.best_iteration is not None:
+        return model.best_iteration
+    elif hasattr(model, "best_iteration_") and model.best_iteration_ is not None:
+        return model.best_iteration_
+    elif hasattr(model, "get_best_iteration"):
+        return model.get_best_iteration()
+    return "N/A"
+
+def evaluate_predictions(model, X_test, y_test, model_name, is_log_y=False):
+    preds = model.predict(X_test)
+    
+    if is_log_y:
+        preds = np.expm1(preds)
+        
+    return {
+        "Model": model_name,
+        "Best Iteration": get_best_iteration(model),
+        "RMSE": np.sqrt(mean_squared_error(y_test, preds)),
+        "MAE": mean_absolute_error(y_test, preds),
+        "R2": r2_score(y_test, preds)
+    }
+
+
+
+def _patched_xgb_loader_init(self, xgb_model):
+    orig_save_config = xgb_model.save_config
+
+    def clean_save_config():
+        config = json.loads(orig_save_config())
+        try:
+            bs = config["learner"]["learner_model_param"]["base_score"]
+            if (
+                isinstance(bs, str)
+                and bs.startswith("[")
+                and bs.endswith("]")
+            ):
+                # Strip brackets and take the first scalar value
+                config["learner"]["learner_model_param"]["base_score"] = (
+                    bs.strip("[]").split(",")[0].strip()
+                )
+        except Exception:
+            pass
+        return json.dumps(config)
+
+    xgb_model.save_config = clean_save_config
+    try:
+        _orig_xgb_loader_init(self, xgb_model)
+    finally:
+        xgb_model.save_config = orig_save_config
+
+
+
+# ==========================================
+# Helper to Process SHAP Values
+# ==========================================
+def extract_mean_abs_shap(shap_vals):
+    if hasattr(shap_vals, "values"):
+        shap_vals = shap_vals.values
+
+    if isinstance(shap_vals, list):
+        class_abs_means = [np.abs(v).mean(axis=0) for v in shap_vals]
+        return np.mean(class_abs_means, axis=0)
+
+    abs_vals = np.abs(shap_vals)
+    if abs_vals.ndim == 1:
+        return abs_vals
+    elif abs_vals.ndim == 2:
+        return abs_vals.mean(axis=0)
+    elif abs_vals.ndim == 3:
+        return abs_vals.mean(axis=(0, 2))
+    else:
+        return abs_vals.mean(
+            axis=tuple(i for i in range(abs_vals.ndim) if i != 1)
+        )
+
+
+
+
+
