@@ -29,7 +29,7 @@ This project investigates whether advanced non-monotonic statistical methods and
 
 Standard clinical analysis heavily relies on linear ($r$) or monotonic ($\rho$, $\tau$) correlation frameworks to understand biomarker associations. However, human biological systems exhibit complex, non-linear, state-dependent, and multi-phasic dependencies.
 
-Using **HbA1c** and **Insulin** as initial anchor target analytes, this project maps systemic, non-linear connections across broader laboratory test panels within the *All of Us* Electronic Health Record (EHR) database, validating non-monotonic discoveries through both multi-method consensus and semantic literature embedding proximity.
+Using **HbA1c** and **Insulin** as initial anchor target analytes, this project maps systemic, non-linear connections across broader laboratory test panels within the *All of Us* Electronic Health Record (EHR) database.
 
 ---
 
@@ -38,19 +38,18 @@ Using **HbA1c** and **Insulin** as initial anchor target analytes, this project 
 ```text
 AoU_connection_discovery/
 │
-├── results/                                      # Output directory for Excel reports, CSVs, and diagnostic KDE plots
+├── results/                                      # Output directory for plots, Excel workbooks, and CSV summaries
 ├── .gitignore                                    # Git exclusion rules
-├── Helper_Functions.py                           # Central utility library (unit audit, EMD/JSD, perplexity, plotting, ML/SHAP)
+├── Helper_Functions.py                           # Central utility library (unit audits, cluster validation, stats, plotting, ML)
 ├── lior_XAI_env.yaml                             # Conda environment definition
 │
-├── Initial_data_gathering.ipynb                  # Step 1: BigQuery extraction, unit math normalization, dual-scale audit & wide pivot
-├── columns semantic clustering.ipynb             # Step 2: SapBERT/MedEmbed embedding & agglomerative clustering of lab names
-├── Clusters checking and consolidation.ipynb     # Step 3: Graph-based EMD/JSD cluster validation, splitting & column merging
-│
-├── Experiment_1.ipynb                            # Step 4: The Correlation Hierarchy (Pearson, Spearman, Kendall, dCor)
-├── look at correlations results.ipynb            # Step 5: Deep-dive semantic analysis of Experiment 1 non-monotonic findings via SapBERT
-├── Experiment_2.ipynb                            # Step 6: Multi-Method Consensus Evaluation (5 non-monotonic stats + GBDT/SHAP XAI)
-└── Experiment_3.ipynb                            # Step 7: Statistical Feature Selection for Machine Learning across 4 feature regimes
+├── get single lab data with cleaning.ipynb       # Step 1: BigQuery anchor extraction, unit math normalization & dual-scale EMD/JSD unit audit
+├── columns semantic clustering.ipynb             # Step 2: SapBERT embedding & hierarchical agglomerative clustering of lab test names
+├── data cleaning 1.ipynb                         # Step 3: Graph-based cluster validation/splitting, column coalescing & perplexity filtering
+├── Correlations tests.ipynb                      # Step 4 (Experiment 1): Correlation hierarchy (Pearson, Spearman, Kendall, dCor) & scoring
+├── look at correlations results.ipynb            # Step 5 (Experiment 1 Deep Dive): SapBERT semantic proximity of non-monotonic vs. linear/monotonic hits
+├── Multi-Method Consensus Evaluation.ipynb       # Step 6 (Experiment 2): Non-monotonic statistics & GBDT/SHAP cross-method consensus evaluation
+└── Statistical Feature Selection.ipynb           # Step 7 (Experiment 3): Upstream statistical feature selection benchmarking for ML models
 ```
 
 ---
@@ -59,7 +58,7 @@ AoU_connection_discovery/
 
 ### 1. Statistical Correlation Metrics
 
-We assess continuous lab associations across three levels of dependency (applying Bonferroni multiple-testing correction and data-quality/perplexity weighting):
+We assess continuous lab associations across three levels of dependency (with Bonferroni multiple-testing correction and data-quality-weighted composite scores):
 
 - **Linear:** Pearson Correlation ($r$)
 - **Monotonic:**
@@ -67,8 +66,7 @@ We assess continuous lab associations across three levels of dependency (applyin
   - Kendall Rank Correlation ($\tau$)
 - **Non-Monotonic / Complex:**
   - Distance Correlation ($\text{dCor}$)
-  - Maximal Information Coefficient ($\text{MIC}$)
-  - Total Information Coefficient ($\text{TIC}$)
+  - Maximal Information Coefficient ($\text{MIC}$) & Total Information Coefficient ($\text{TIC}$)
   - Chatterjee’s Rank Correlation ($\xi$)
   - Hoeffding’s $D$
 
@@ -81,68 +79,75 @@ To benchmark non-linear feature importance against statistical metrics and evalu
   - **CatBoost:** PredictionValuesChange
   - **LightGBM:** Split and Gain Importance
 - **Model-Agnostic Explainability:**
-  - **SHAP (SHapley Additive exPlanations):** TreeExplainer mean absolute attribution values
+  - **SHAP (SHapley Additive exPlanations):** `TreeExplainer` mean absolute attribution values
+- **Cross-Method Consensus:**
+  - Standardized Z-score consensus and weighted mean-rank consensus across both non-monotonic statistical measures and XAI feature attributions
 
 ---
 
 ## 🛠 Data Processing Pipeline
 
-```
-       [ All of Us EHR Data (BigQuery) ]
-                       │
-                       ▼
- ┌────────────────────────────────────────────┐
- │ 1. Anchor Extraction & Unit Harmonization  │  (Regex matching for HbA1c/Insulin + mathematical unit conversions)
- └─────────────────────┬──────────────────────┘
-                       │
-                       ▼
- ┌────────────────────────────────────────────┐
- │ 2. Dual-Scale Unit Auditing & Wide Pivot   │  (Linear & Log EMD/JSD unit verification + person/date/visit aggregation)
- └─────────────────────┬──────────────────────┘
-                       │
-                       ▼
- ┌────────────────────────────────────────────┐
- │ 3. Semantic Name Clustering                │  (SapBERT embeddings + Agglomerative Clustering)
- └─────────────────────┬──────────────────────┘
-                       │
-                       ▼
- ┌────────────────────────────────────────────┐
- │ 4. Graph Validation & Cluster Merging      │  (Pairwise overlap + EMD/JSD graph splitting & coalescing)
- └─────────────────────┬──────────────────────┘
-                       │
-                       ▼
- ┌────────────────────────────────────────────┐
- │ 5. Quantile & Perplexity Filtering         │  (5th–95th percentile outlier trimming & Shannon perplexity thresholding)
- └────────────────────────────────────────────┘
+```text
+       [ All of Us EHR Data ]
+                 │
+                 ▼
+ ┌──────────────────────────────┐
+ │ 1. Anchor Extraction & Fetch │  (BigQuery regex extraction for HbA1c / Insulin co-occurring labs)
+ └──────────────┬───────────────┘
+                │
+                ▼
+ ┌──────────────────────────────┐
+ │ 2. Unit Normalization & Audit│  (Mathematical unit conversion + dual-scale linear/log EMD & JSD unit filtering)
+ └──────────────┬───────────────┘
+                │
+                ▼
+ ┌──────────────────────────────┐
+ │ 3. Reshaping & Aggregation   │  (Long-to-wide pivot per person_id, measurement_date & visit_occurrence_id)
+ └──────────────┬───────────────┘
+                │
+                ▼
+ ┌──────────────────────────────┐
+ │ 4. Semantic Clustering       │  (SapBERT embeddings + Agglomerative Clustering of synonymous lab names)
+ └──────────────┬───────────────┘
+                │
+                ▼
+ ┌──────────────────────────────┐
+ │ 5. Cluster Validation & Merge│  (Graph-connectivity splitting via overlap, EMD & JSD + prioritized coalescing)
+ └──────────────┬───────────────┘
+                │
+                ▼
+ ┌──────────────────────────────┐
+ │ 6. Outlier & Entropy Filter  │  (5th–95th percentile trimming + Shannon perplexity & sample thresholding)
+ └──────────────────────────────┘
 ```
 
 ---
 
 ## 🧪 Experimental Design
 
-### **Experiment 1: The Correlation Hierarchy (`Experiment_1.ipynb`)**
-* **Goal:** Quantify the yield of novel biological relationships discovered exclusively through non-monotonic Distance Correlation ($\text{dCor}$) versus linear ($r$) and monotonic ($\rho$, $\tau$) metrics, exporting ranked tables and 2D KDE plots.
-* **Deep-Dive Follow-Up (`look at correlations results.ipynb`):** Embeds the discovered laboratory test names using **SapBERT** (`cambridgeltl/SapBERT-from-PubMedBERT-fulltext`) and computes cosine distances between non-monotonic findings and known linear/monotonic correlates to identify the closest biologically related biomarkers for each non-monotonic discovery.
+### **Experiment 1: The Correlation Hierarchy** (`Correlations tests.ipynb` & `look at correlations results.ipynb`)
+* **Goal:** Quantify the yield of biological relationships discovered exclusively through non-monotonic metrics ($\text{dCor}$) vs. linear ($r$) and monotonic ($\rho$, $\tau$) metrics under Bonferroni-adjusted significance and composite quality scoring.
+* **Deep-Dive Analysis (`look at correlations results.ipynb`):** Embeds Experiment 1's linearly, monotonically, and non-monotonically correlated lab tests using **SapBERT** (`cambridgeltl/SapBERT-from-PubMedBERT-fulltext`) and computes pairwise cosine distances to identify the closest linear/monotonic tests for each non-monotonic finding—distinguishing genuinely novel biological relationships from semantic or assay variants of already-known linear/monotonic markers.
 
-### **Experiment 2: Multi-Method Consensus Evaluation (`Experiment_2.ipynb`)**
-* **Goal:** Evaluate cross-method agreement across five non-monotonic statistical metrics ($\text{dCor}$, $\text{MIC}$, $\text{TIC}$, $\xi$, $D$) and nine tree-based XAI attribution metrics (XGBoost, CatBoost, LightGBM, and SHAP) using Z-score and mean-rank consensus frameworks to isolate high-confidence non-linear associations.
+### **Experiment 2: Multi-Method Consensus Evaluation** (`Multi-Method Consensus Evaluation.ipynb`)
+* **Goal:** Evaluate cross-method agreement across five non-monotonic statistical metrics ($\text{dCor}$, $\text{MIC}$, $\text{TIC}$, $\xi$, Hoeffding's $D$) and nine tree-based XAI attribution metrics (XGBoost, CatBoost, LightGBM native importances + SHAP values) using Z-score and mean-rank consensus to isolate high-confidence non-linear associations.
 
-### **Experiment 3: Feature Selection for Machine Learning (`Experiment_3.ipynb`)**
-* **Goal:** Benchmark statistical correlation metrics as upstream feature selection filters for XGBoost, CatBoost, and LightGBM regression models across four feature regimes:
-  1. **Full Unfiltered Set** (Complete feature space)
+### **Experiment 3: Statistical Feature Selection for Machine Learning** (`Statistical Feature Selection.ipynb`)
+* **Goal:** Benchmark `XGBoost`, `CatBoost`, and `LightGBM` regression performance ($\text{RMSE}$, $\text{MAE}$, $R^2$) using statistical correlation categories as upstream feature selection filters across four regimes:
+  1. **Full Unfiltered Set** (Complete post-QC feature space)
   2. **Linear Only** ($r$)
   3. **Linear + Monotonic** ($r$, $\rho$, $\tau$)
-  4. **Statistically Significant Set** (Union of linear, monotonic, and multi-metric non-monotonic correlates)
+  4. **Statistically Significant Set** (Union of linear, monotonic, and multi-metric non-monotonic hits)
 
 ---
 
 ## ⚙️ Environment & Setup
 
-To replicate the execution environment locally or within the *All of Us* Researcher Workbench:
+To replicate the execution environment locally or within an *All of Us* Jupyter instance:
 
 ```bash
-# Clone the repository (or add https://github.com/lior0110/AoU_connection_discovery.git in the Workbench apps section)
-git clone https://github.com/lior0110/AoU_connection_discovery.git
+# Clone the repository (or add [https://github.com/lior0110/AoU_connection_discovery.git](https://github.com/lior0110/AoU_connection_discovery.git) in the Workbench Apps section)
+git clone [https://github.com/lior0110/AoU_connection_discovery.git](https://github.com/lior0110/AoU_connection_discovery.git)
 cd AoU_connection_discovery
 
 # Create and activate the conda environment
@@ -156,13 +161,13 @@ conda activate lior_XAI_env
 
 To run the complete pipeline sequentially:
 
-1. **`Initial_data_gathering.ipynb`**: Query BigQuery for anchor lab co-occurrences, standardize units, audit unit distributions across linear/log scales, and save wide/long Parquet files.
-2. **`columns semantic clustering.ipynb`**: Generate SapBERT semantic embeddings for lab test names and group synonymous tests via agglomerative clustering.
-3. **`Clusters checking and consolidation.ipynb`**: Validate candidate clusters using empirical EMD/JSD graph connectivity, split incompatible units/distributions, merge validated columns, and filter low-perplexity features.
-4. **`Experiment_1.ipynb`**: Run the hierarchical correlation screen ($r$, $\rho$, $\tau$, $\text{dCor}$) and export Excel summaries and KDE plots.
-5. **`look at correlations results.ipynb`**: Perform SapBERT semantic proximity analysis on Experiment 1's non-monotonic discoveries against linear and monotonic correlates.
-6. **`Experiment_2.ipynb`**: Compute extended non-monotonic statistics ($\text{MIC}$, $\text{TIC}$, $\xi$, $D$), train GBDT models with SHAP explanations, and evaluate cross-method consensus.
-7. **`Experiment_3.ipynb`**: Compare GBDT predictive performance (RMSE, MAE, $R^2$) across the four statistical feature-selection subsets.
+1. **`get single lab data with cleaning.ipynb`**: Query BigQuery for anchor lab co-occurrences, standardize units, audit unit distributions via dual-scale EMD/JSD, and pivot to wide Parquet tables.
+2. **`columns semantic clustering.ipynb`**: Generate SapBERT embeddings for lab column names and produce candidate semantic clusters.
+3. **`data cleaning 1.ipynb`**: Validate and split candidate clusters using distributional compatibility graphs, coalesce merged columns, and filter low-perplexity features.
+4. **`Correlations tests.ipynb`**: Run **Experiment 1** to classify linear, monotonic, non-monotonic, and uncorrelated lab tests, generate KDE plots, and export summary workbooks.
+5. **`look at correlations results.ipynb`**: Inspect **Experiment 1** results in detail by mapping each non-monotonic discovery to its nearest linear and monotonic lab tests in SapBERT embedding space.
+6. **`Multi-Method Consensus Evaluation.ipynb`**: Run **Experiment 2** to compute extended non-monotonic statistics, train GBDT models, extract SHAP/native importances, and evaluate consensus rankings.
+7. **`Statistical Feature Selection.ipynb`**: Run **Experiment 3** to compare ML predictive performance across the four statistical feature-selection subsets.
 
 ---
 
